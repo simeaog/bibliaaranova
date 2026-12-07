@@ -1,24 +1,43 @@
-/* Bootstrap: catalogo e indice de notas antes de inicializar o leitor. */
-(async function bootstrap(){
-  try {
-    const catalogResponse=await fetch('./dados/catalogo.json');
-    if(!catalogResponse.ok)throw new Error('Catálogo indisponível');
-    window.__BIBLIA_CATALOGO=await catalogResponse.json();
-    const noteIndexPath=window.__BIBLIA_CATALOGO.noteIndex;
-    if(!noteIndexPath)throw new Error('Índice de notas não configurado');
-    const notesResponse=await fetch('./'+noteIndexPath);
-    if(!notesResponse.ok)throw new Error('Índice de notas indisponível');
-    window.__BIBLIA_NOTES_INDEX=await notesResponse.json();
-    const script=document.createElement('script');
-    script.src='./js/leitor.js?v=rc66-02-tipo-v4-ui-fixa-perf-local-01';
-    script.onerror=()=>mostrarFalha('Não foi possível carregar o leitor.');
-    document.body.appendChild(script);
-  }catch(error){console.error(error);mostrarFalha('Não foi possível carregar os dados. Verifique sua conexão ou o cache offline.');}
-  function mostrarFalha(message){
-    const node=document.getElementById('readerContent')||document.body;
-    node.textContent=message;
+/* O catálogo é essencial; notas e marcadores não bloqueiam a leitura. */
+(() => {
+  const retry=document.getElementById('startupRetry');
+  const status=document.getElementById('startupMessage');
+  let busy=false;
+  async function bootstrap(){
+    if(busy)return;
+    busy=true;retry.hidden=true;status.textContent='Carregando o leitor…';
+    const controller=new AbortController();
+    const timeout=setTimeout(()=>controller.abort(),12000);
+    try{
+      const res=await fetch('./dados/catalogo.json',{signal:controller.signal});
+      if(!res.ok)throw Error('Catálogo indisponível');
+      const catalog=await res.json();
+      if(!Array.isArray(catalog.sections)||!catalog.sections.length)throw Error('Catálogo inválido');
+      window.__BIBLIA_CATALOGO=catalog;
+      await new Promise((resolve,reject)=>{
+        const script=document.createElement('script');
+        script.src='./js/leitor.js?v=rc66-func-01';
+        script.onload=()=>typeof window.showView==='function'?resolve():reject(Error('Leitor não inicializado'));
+        script.onerror=()=>{script.remove();reject(Error('Leitor indisponível'));};
+        document.body.appendChild(script);
+      });
+      document.querySelectorAll('[data-reader-gate]').forEach(el=>el.removeAttribute('inert'));
+    }catch(error){
+      console.warn('Inicialização:',error);
+      status.textContent='Não foi possível iniciar o leitor. Verifique sua conexão ou o download offline e tente novamente.';
+      retry.hidden=false;
+    }finally{clearTimeout(timeout);busy=false;}
   }
+  retry.addEventListener('click',bootstrap);
+  bootstrap();
 })();
-if('serviceWorker' in navigator && (location.protocol==='https:'||['localhost','127.0.0.1'].includes(location.hostname))){
-  window.addEventListener('load',()=>navigator.serviceWorker.register('./service-worker.js').catch(console.warn));
+if('serviceWorker' in navigator&&window.isSecureContext){
+  window.addEventListener('load',()=>{
+    const startedWithController=Boolean(navigator.serviceWorker.controller);
+    navigator.serviceWorker.addEventListener('controllerchange',()=>{
+      document.dispatchEvent(new Event('befr:worker-change'));
+      if(startedWithController)document.getElementById('appUpdateNotice').hidden=false;
+    });
+    navigator.serviceWorker.register('./service-worker.js',{updateViaCache:'none'}).catch(console.warn);
+  });
 }

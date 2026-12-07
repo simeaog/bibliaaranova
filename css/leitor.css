@@ -1,8 +1,8 @@
 
 :root{
   color-scheme:light;
-  --bg:#eee7d9;--paper:#faf6ed;--text:#332d25;--muted:#847a6c;
-  --accent:#856d4e;--border:#ded4c3;--panel:#f0e9dc;
+  --bg:#eee7d9;--paper:#faf6ed;--text:#332d25;--muted:#665a4d;
+  --accent:#6e5537;--border:#ded4c3;--panel:#f0e9dc;
   --reader-font:20px;--line:1.65;
   --app-font-family:system-ui,-apple-system,"Segoe UI",sans-serif;
   --header-height:3.125rem;--nav-height:4.125rem;
@@ -13,7 +13,7 @@ html,body{height:100%;margin:0}
 @supports(height:100dvh){html,body{height:100dvh}}
 body{display:flex;flex-direction:column;overflow:hidden;background:var(--bg);color:var(--text);font-family:var(--app-font-family)}
 body[data-theme="dark"]{color-scheme:dark;--bg:#171717;--paper:#202020;--text:#e8e1d5;--muted:#aaa196;--accent:#c6a979;--border:#414141;--panel:#292929}
-body[data-theme="light"]{color-scheme:light;--bg:#f3f3f3;--paper:#fff;--text:#222;--muted:#777;--accent:#6d6d6d;--border:#dedede;--panel:#f0f0f0}
+body[data-theme="light"]{color-scheme:light;--bg:#f3f3f3;--paper:#fff;--text:#222;--muted:#595959;--accent:#555;--border:#dedede;--panel:#f0f0f0}
 body[data-theme="black"]{color-scheme:dark;--bg:#000;--paper:#080808;--text:#e1e1e1;--muted:#909090;--accent:#c2ad82;--border:#303030;--panel:#111}
 button,select,input,textarea{font:inherit;color:inherit}
 body,dialog{font-family:var(--app-font-family);font-size:1rem;line-height:normal}
@@ -148,7 +148,7 @@ main>section.active{display:block}
 .reader-content .ref-marker a{display:inline-grid;place-items:center;min-width:1.15em;min-height:1.15em;padding:0 3px;border:1px solid var(--border);border-radius:5px;background:var(--panel);color:var(--accent);font-weight:700;text-decoration:none;line-height:1.1}
 .reader-content .ref-marker a:active{transform:scale(.94)}
 /* Gaveta de referências */
-.reference-backdrop{position:fixed;inset:var(--header-height) 0 var(--nav-height);z-index:25;background:rgba(0,0,0,.30);opacity:0;visibility:hidden;pointer-events:none;transition:opacity .2s,visibility .2s}
+.reference-backdrop{position:fixed;inset:var(--header-height) 0 var(--nav-height);z-index:25;background:rgba(0,0,0,.30);opacity:0;visibility:hidden;pointer-events:none;transition:opacity .2s}
 .reference-backdrop.open{opacity:1;visibility:visible;pointer-events:auto}
 .reference-panel{position:absolute;top:0;right:0;width:min(500px,94vw);height:100%;display:flex;flex-direction:column;background:var(--paper);color:var(--text);border-left:1px solid var(--border);box-shadow:-12px 0 35px rgba(0,0,0,.16);transform:translateX(102%);transition:transform .24s ease;overflow:hidden}
 .reference-backdrop.open .reference-panel{transform:translateX(0)}
@@ -457,3 +457,11 @@ body[data-theme="dark"] .reader-flow .verse-navigation-target:not(.versiculo),bo
 #referenceDrawer .study-note-text button,#referenceDrawer .reference-notes button{font-size:.75rem;line-height:normal;}
 #referenceDrawer .fr-article summary{font-size:1rem;line-height:1.4;}
 #referenceDrawer .study-note-card-top,#referenceDrawer .study-note-actions:not(.related-notes){font-size:1rem;line-height:normal;}
+
+/* Mensagens de recuperação e foco de teclado. */
+.reader-message{margin:0;padding:12px 22px;color:var(--text);font-size:.9rem}
+.reader-banner{max-width:880px;width:100%;margin:0 auto;padding:4px 8px;background:var(--panel);font-size:.8rem;color:var(--text)}
+.reader-banner .study-secondary,.reader-message .study-secondary{min-height:32px;padding:4px 8px}
+.reader-banner[hidden],.reader-message [hidden]{display:none!important}
+.reference-panel :focus-visible,.bottomnav button:focus-visible{outline:2px solid var(--accent);outline-offset:2px}
+.bottomnav[inert],.reader-actions[inert]{opacity:.6}

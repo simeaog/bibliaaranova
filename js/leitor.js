@@ -69,7 +69,7 @@ function insertInlineReferenceMarkers(flow, section){
   if(inserted!==record.marcadores.length)console.warn('Marcadores incompletos:',book,inserted,'/',record.marcadores.length);
 }
 async function ensureStudyBook(book){
-  const path=window.__BIBLIA_CATALOGO.notes[book];
+  const path=window.__BIBLIA_CATALOGO.notes?.[book];
   if(!path)return null;
   if(STUDY_NOTES_CACHE.has(book))return STUDY_NOTES_CACHE.get(book);
   const data=await readJson(path);
@@ -82,6 +82,7 @@ const $=id=>document.getElementById(id);
 const KEY='bibliaMiniAppARA_v1';
 const hrefMap=new Map(SECTIONS.map((s,i)=>[s.href,i]));
 const genesisIndex=hrefMap.get('livro_01_Gn.xhtml') ?? 2;
+let readerStableAnchor='';
 let current=genesisIndex,page=0,pageCount=1,pageHeight=1,pageStarts=[0],pageOriginOffset=0,readerAnchorFocus='',historyStack=[],searchTimer=null,toastTimer=null;
 let chapterPickerBookIndex=null,chapterPickerReturnPosition=null;
 let chapterPickerSourceIndex=null,chapterPickerMode='chapters';
@@ -138,7 +139,18 @@ let referenceFullHref = '';
 // O indice é carregado uma vez; comentários de outros livros só são
 // descompactados em memória quando o leitor os consulta.
 // ================================================================
-const STUDY_NOTES_INDEX=window.__BIBLIA_NOTES_INDEX;
+let STUDY_NOTES_INDEX=null;
+let studyIndexPending=null;
+async function ensureStudyIndex(){
+  if(STUDY_NOTES_INDEX)return STUDY_NOTES_INDEX;
+  const path=window.__BIBLIA_CATALOGO.noteIndex;
+  if(!path)throw Error('Índice de notas não configurado');
+  if(!studyIndexPending)studyIndexPending=readJson(path).then(index=>{
+    if(!index?.livros)throw Error('Índice de notas inválido');
+    return STUDY_NOTES_INDEX=index;
+  }).finally(()=>{studyIndexPending=null;});
+  return studyIndexPending;
+}
 const STUDY_BOOK_FILES = new Map();
 const STUDY_BOOK_NAMES = new Map();
 for (let i = 0; i < SECTIONS.length; i++) {
@@ -169,7 +181,7 @@ let studyDrawerReferenceHref = '';
 let studyVisiblePassage = null;
 let studyDrawerHistory = [];
 function studyNoteIds(book, chapter, verse) {
-  return STUDY_NOTES_INDEX.livros?.[book]?.[String(chapter)]?.[String(verse)] || [];
+  return STUDY_NOTES_INDEX?.livros?.[book]?.[String(chapter)]?.[String(verse)] || [];
 }
 function studyLoadBook(book){
   const cached=STUDY_NOTES_CACHE.get(book);
@@ -178,7 +190,10 @@ function studyLoadBook(book){
     const p=studyVisiblePassage;
     if(p?.book===book && $('referenceStudyNotes'))
       $('referenceStudyNotes').innerHTML=studyBuildNoteCards(p.book,p.chapter,p.verse);
-  }).catch(e=>{console.error('Falha ao carregar notas',e);toast('Notas indisponíveis no momento.');});
+  }).catch(e=>{
+    console.warn('Falha ao carregar notas',e);
+    if(studyVisiblePassage?.book===book)$('referenceStudyNotes').innerHTML='<p role="status">Notas indisponíveis no momento. <button type="button" class="study-secondary" data-retry-study>Tentar novamente</button></p>';
+  });
   return null;
 }
 function studyReferenceHref(book, chapter, verse) {
@@ -367,7 +382,7 @@ function normalizeVerseActionPositions(flow){
 }
 function insertStudyNoteMarkers(flow, section) {
   const book = /^livro_\d+_([^/]+)\.xhtml$/i.exec(section.href || '')?.[1];
-  const chapters = book && STUDY_NOTES_INDEX.livros?.[book];
+  const chapters = book && STUDY_NOTES_INDEX?.livros?.[book];
   if (!chapters) return;
   flow.querySelectorAll('.versiculo[id^="cap_"]').forEach(verse => {
     const match = /^cap_(\d+)_v_(\d+)$/.exec(verse.id);
@@ -405,6 +420,8 @@ function studySetDrawerTabs(verse, active) {
   const studyTab = $('referenceTabStudy');
   crossTab.hidden = !hasCross;
   studyTab.hidden = !hasStudy;
+  crossTab.tabIndex=active==='cross'?0:-1;
+  studyTab.tabIndex=active==='study'?0:-1;
   crossTab.setAttribute('aria-selected', String(active === 'cross'));
   studyTab.setAttribute('aria-selected', String(active === 'study'));
   $('referenceCrossContent').hidden = active !== 'cross';
@@ -454,7 +471,7 @@ function editorialNoteCopy(book,entry,source,kind,passage){
 async function editorialCopyText(value){
   try{if(navigator.clipboard?.writeText){await navigator.clipboard.writeText(value);toast('Copiado');return;}}catch(e){}
   const prev=document.activeElement;
-  const area=document.createElement('textarea');area.value=value;area.setAttribute('readonly','');area.style.cssText='position:fixed;left:0;top:0;opacity:0;pointer-events:none;';document.body.appendChild(area);area.select();area.setSelectionRange(0,area.value.length);
+  const area=document.createElement('textarea');area.value=value;area.setAttribute('readonly','');area.style.cssText='position:fixed;left:0;top:0;opacity:0;pointer-events:none;';($('referenceBackdrop').classList.contains('open')?$('referenceDrawer'):document.body).appendChild(area);area.select();area.setSelectionRange(0,area.value.length);
   let ok=false;try{ok=document.execCommand('copy');}catch(e){}finally{area.remove();prev?.focus?.({preventScroll:true});}
   if(ok){toast('Copiado');return;}
   // Último recurso, não anuncia sucesso sem confirmação.
@@ -568,7 +585,7 @@ function openStudyNoteDrawer(book, chapter, verse) {
   $('referenceOriginalEntry').hidden = true;
   studyDisplayPassage(book, chapter, verse, false);
   studySetDrawerTabs(originVerse, 'study');
-  openStudyPanel();
+  openStudyPanel(originVerse?.querySelector('.study-note-trigger'));
 }
 function studyReturnToPreviousNote() {
   const prev = studyDrawerHistory.pop();
@@ -766,7 +783,7 @@ async function openReferenceDrawer(href,marker){
   studyPrepareFromCrossReference(verse,sourceIndex);
   if(selectedLetter)$('referencePanelTitle').textContent='Referências · letra '+selectedLetter;
   $('referencePanelBody').scrollTop=0;
-  openStudyPanel();
+  openStudyPanel(marker);
 }
 function isStudySplit(){return window.matchMedia('(min-width: 768px) and (min-height: 500px)').matches;}
 function retainStudyLocation(){
@@ -778,27 +795,45 @@ function retainStudyLocation(){
   for(const node of nodes){if(elementTopWithinFlow(node,flow)>=start-2){first=node;break;}}
   if(first)readerAnchorFocus=first.id;
 }
+let studyPanelReturnFocus=null;
 function syncStudyPanelMode(){
-  const panel=$('referenceDrawer');
-  const split=isStudySplit();
+  const panel=$('referenceDrawer'), backdrop=$('referenceBackdrop');
+  const split=isStudySplit(), modal=!split&&backdrop.classList.contains('open');
   panel.setAttribute('role',split?'complementary':'dialog');
   if(split)panel.removeAttribute('aria-modal');else panel.setAttribute('aria-modal','true');
+  document.querySelectorAll('.site-header, main, .bottomnav').forEach(el=>el.inert=modal);
+  if(modal&&!panel.contains(document.activeElement)){
+    const focus=()=>{if(backdrop.classList.contains('open')&&!isStudySplit()&&!panel.contains(document.activeElement))panel.querySelector('.reference-close').focus({preventScroll:true});};
+    focus();requestAnimationFrame(focus);
+  }
 }
-function openStudyPanel(){
-  if(!$('referenceBackdrop').classList.contains('open'))retainStudyLocation();
-  $('referenceBackdrop').classList.add('open');
-  $('referenceBackdrop').setAttribute('aria-hidden','false');
+function openStudyPanel(opener){
+  const backdrop=$('referenceBackdrop');
+  if(!backdrop.classList.contains('open')){
+    retainStudyLocation();
+    studyPanelReturnFocus=opener instanceof HTMLElement ? opener : document.activeElement;
+  }
+  backdrop.classList.add('open');
+  backdrop.setAttribute('aria-hidden','false');
   document.body.classList.add('reference-is-open');
   syncStudyPanelMode();
 }
 function closeReferenceDrawer(event){
   if(event&&(event.target!==$('referenceBackdrop')||isStudySplit()))return;
   drawerRequest++;
+  if(!$('referenceBackdrop').classList.contains('open'))return;
+  const panel=$('referenceDrawer'), restore=!isStudySplit()||panel.contains(document.activeElement);
   retainStudyLocation();
   clearNavigationHighlight();
   $('referenceBackdrop').classList.remove('open');
-  $('referenceBackdrop').setAttribute('aria-hidden','true');
   document.body.classList.remove('reference-is-open');
+  syncStudyPanelMode();
+  if(restore){
+    const target=studyPanelReturnFocus?.isConnected&&studyPanelReturnFocus.getClientRects().length?studyPanelReturnFocus:$('readerContent');
+    target?.focus({preventScroll:true});
+  }
+  studyPanelReturnFocus=null;
+  $('referenceBackdrop').setAttribute('aria-hidden','true');
   theologicalIndexRequest++;
   document.querySelector('.reference-return').textContent='← Voltar ao versículo de origem';
 }
@@ -889,7 +924,7 @@ function openSection(index,anchor,afterLayout){
 function openByHref(href){const index=hrefMap.get(href);if(index!==undefined)openSection(index);}
 function readerFlow(){return $('readerContent')?.querySelector('.reader-flow')||null;}
 function captureReaderPosition(){
-  return {section:current,page,pageOffset:0,anchor:readerAnchorFocus||''};
+  return {section:current,page,pageOffset:0,anchor:readerAnchorFocus||readerStableAnchor||''};
 }
 function updateHeaderChapter(){
   const label=$('sectionLabel');
@@ -899,6 +934,10 @@ function updateHeaderChapter(){
   if(!section.href.startsWith('livro_')||!flow){
     label.textContent=section.title;
     return;
+  }
+  const focusChapter=/^cap_(\d+)(?:_v_\d+)?$/.exec(readerAnchorFocus);
+  if(focusChapter&&flow.contains(document.getElementById(readerAnchorFocus))){
+    label.textContent=section.title+' '+Number(focusChapter[1]);return;
   }
   const start=pageStarts[page]??0;
   let chapter=null;
@@ -922,7 +961,7 @@ function updatePageLabel(){
   data.section=current;
   data.page=page;
   data.pageOffset=0;
-  data.anchor=readerAnchorFocus||'';
+  data.anchor=readerAnchorFocus||readerStableAnchor||'';
   persist();
 }
 function clampReaderPage(value){
@@ -934,6 +973,16 @@ function elementTopWithinFlow(target,flow){
   const targetRect=target.getBoundingClientRect();
   const flowRect=flow.getBoundingClientRect();
   return Math.max(0,targetRect.top-flowRect.top);
+}
+function rememberPageAnchor(){
+  const flow=readerFlow();if(!flow)return;
+  if(readerAnchorFocus&&flow.contains(document.getElementById(readerAnchorFocus))){readerStableAnchor=readerAnchorFocus;return;}
+  const points=flow.querySelectorAll('.versiculo[id],.capitulo-titulo[id],h1[id],h2[id],h3[id],h4[id],h5[id]');
+  if(!points.length){readerStableAnchor='';return;}
+  const start=pageStarts[page]??0;
+  let lo=0,hi=points.length;
+  while(lo<hi){const mid=(lo+hi)>>>1;if(elementTopWithinFlow(points[mid],flow)<start-1)lo=mid+1;else hi=mid;}
+  readerStableAnchor=points[Math.min(lo,points.length-1)]?.id||'';
 }
 function collectPageBreaks(flow,origin,height,total){
   // Quebras por linhas reais: não depende de um parágrafo inteiro caber na folha.
@@ -1205,17 +1254,18 @@ async function renderSection(anchor, afterLayout){
   if(typeof section.content!=='string'){
     el.textContent='Carregando conteúdo…';
   }
-  try{
-    const book=/^livro_\d+_([^/]+)\.xhtml$/i.exec(section.href)?.[1];
-    await Promise.all([ensureSectionLoaded(current),book&&window.__BIBLIA_CATALOGO.notes[book]
-      ?ensureStudyBook(book):Promise.resolve(),
-      book&&INLINE_REFERENCE_BOOKS[book] ? ensureInlineReferenceBook(book).catch(error=>{
-        console.warn('Marcadores sobrescritos indisponíveis; botão † preservado.',error);
-        return null;
-      }):Promise.resolve()]);
-  }catch(error){
-    console.error('Falha no conteúdo',error);
-    if(renderGeneration===readerRenderGeneration)el.textContent='Conteúdo não disponível. Verifique a conexão ou o download offline.';
+  const book=/^livro_\d+_([^/]+)\.xhtml$/i.exec(section.href)?.[1];
+  $('studyAvailability').hidden=true;
+  try{await ensureSectionLoaded(current);}
+  catch(error){
+    console.warn('Falha no conteúdo',error);
+    if(renderGeneration===readerRenderGeneration){
+      const message=document.createElement('div');message.className='reader-message';
+      const label=document.createElement('p');label.textContent='Conteúdo não disponível. Verifique a conexão ou o download offline.';label.setAttribute('role','status');
+      const retry=document.createElement('button');retry.type='button';retry.className='study-secondary';retry.textContent='Tentar novamente';
+      retry.addEventListener('click',()=>renderSection(anchor,afterLayout));
+      message.append(label,retry);el.replaceChildren(message);
+    }
     return;
   }
   if(renderGeneration!==readerRenderGeneration)return;
@@ -1251,6 +1301,7 @@ async function renderSection(anchor, afterLayout){
   normalizeVerseActionPositions(flow);
   clearVerseSelection();
   el.replaceChildren(flow);
+  readerStableAnchor='';
   $('sectionLabel').textContent=section.title;
   updateReaderNavigationButtons();
   page=0;
@@ -1267,12 +1318,32 @@ async function renderSection(anchor, afterLayout){
       if(typeof afterLayout==='function')afterLayout();
     }
   });
+  if(book)attachReadingExtras(flow,section,book,renderGeneration);
+}
+async function attachReadingExtras(flow,section,book,generation,retry=false){
+  const [study,letters]=await Promise.allSettled([
+    STUDY_NOTES_INDEX?Promise.resolve(null):ensureStudyIndex(),
+    !retry&&INLINE_REFERENCE_BOOKS[book]?ensureInlineReferenceBook(book):Promise.resolve(null)
+  ]);
+  if(generation!==readerRenderGeneration||flow!==readerFlow())return;
+  $('studyAvailability').hidden=study.status!=='rejected';
+  const before=readerAnchorFocus||readerStableAnchor;
+  if(!flow.querySelector('.study-note-marker'))insertStudyNoteMarkers(flow,section);
+  if(letters.status==='fulfilled'&&letters.value&&!flow.querySelector('.inline-ref-marker'))insertInlineReferenceMarkers(flow,section);
+  if(letters.status==='rejected')console.warn('Marcadores indisponíveis; botão † preservado.',letters.reason);
+  normalizeVerseActionPositions(flow);
+  if(!retry&&!before)return;
+  if(before&&$('readerView').classList.contains('active'))layoutPages(()=>{
+    if(flow!==readerFlow()||before!==(readerAnchorFocus||readerStableAnchor))return;
+    const target=document.getElementById(before);if(flow.contains(target))turnTo(findPageContainingOffset(elementTopWithinFlow(target,flow)),false,true);
+  });
 }
 function turnTo(next,animate=true,retainAnchor=false){
   if(next!==page&&!(retainAnchor&&navigationHighlightedVerse?.id===readerAnchorFocus))clearNavigationHighlight();
   page=clampReaderPage(next);
   if(!retainAnchor)readerAnchorFocus='';
   applyPagePosition(animate);
+  rememberPageAnchor();
   updatePageLabel();
 }
 function restoreReaderPosition(position,onReady,focusVerse=false){
@@ -1428,15 +1499,9 @@ function highlightNavigatedVerse(anchor){
   const target=document.getElementById(anchor);
   applyNavigationHighlight(flow,target);
 }
-function dismissNavigationHighlightOnReaderClick(event){
-  if(!navigationHighlightedVerse)return;
-  const readerWasFocused=navigationHighlightFlow===readerFlow();
-  const insideReader=$('readerContent').contains(event.target);
-  clearNavigationHighlight();
-  // Um toque simples encerra o foco; ações reais seguem normalmente.
-  if(readerWasFocused&&insideReader&&!event.target.closest('a,button,input,select,textarea,label,summary,[role="button"],[contenteditable]')){
-    event.preventDefault();event.stopImmediatePropagation();
-  }
+function dismissNavigationHighlightOnReaderClick(){
+  // O toque retira o destaque de navegação sem consumir a seleção do texto.
+  if(navigationHighlightedVerse)clearNavigationHighlight();
 }
 function selectBookVerse(number){
   const chapter=versePickerSelectedChapter;
@@ -1763,18 +1828,18 @@ async function installBibleApp(){
   if(installEventBible){
     const event=installEventBible;
     installEventBible=null;window.__bibleInstallPrompt=null;
-    await event.prompt();
-    const choice=await event.userChoice;
-    if(choice?.outcome==='accepted')window.offerBibleOffline?.();
-    return;
+    try{await event.prompt();const choice=await event.userChoice;if(choice?.outcome==='accepted')window.offerBibleOffline?.();return;}
+    catch(e){console.warn('Instalação:',e);}
   }
   const apple=/iPhone|iPad|iPod/i.test(navigator.userAgent);
   if(location.protocol==='file:'){
     help.textContent='Este HTML está aberto como arquivo local. Para instalação completa como aplicativo, use o pacote PWA publicado em HTTPS. Você também pode continuar lendo este arquivo offline.';
   }else if(apple){
     help.textContent='No Safari: toque em Compartilhar → Adicionar à Tela de Início → Adicionar (ative “Abrir como App”, se aparecer).';
-  }else{
+  }else if(/Android/i.test(navigator.userAgent)){
     help.textContent='No Chrome do Android: abra o menu ⋮ → Adicionar à tela inicial → Instalar app ou Adicionar.';
+  }else{
+    help.textContent='No computador, procure a opção Instalar aplicativo no menu do Chrome ou Edge, ou o ícone de instalação na barra de endereços.';
   }
 }
 
@@ -1815,7 +1880,15 @@ function init(){
     const topic=event.target.closest('[data-topic-anchor]');
     if(topic)selectDocumentTopic(topic.dataset.topicAnchor);
   });
+  $('studyRetry').addEventListener('click',()=>{
+    const section=SECTIONS[current], flow=readerFlow(), book=/^livro_\d+_([^/]+)\.xhtml$/i.exec(section?.href||'')?.[1];
+    if(flow&&book)attachReadingExtras(flow,section,book,readerRenderGeneration,true);
+  });
   $('referenceDrawer').addEventListener('click',event=>{
+    if(event.target.closest('[data-retry-study]')){
+      const p=studyVisiblePassage;if(p)studyDisplayPassage(p.book,p.chapter,p.verse,false);
+      return;
+    }
     if(studyHandleDrawerControl(event))return;
     if(event.target.closest('#referenceShowAll')){
       event.preventDefault();
@@ -1843,8 +1916,28 @@ function init(){
   },{passive:true});
   document.addEventListener('keydown',event=>{
     if($('referenceBackdrop').classList.contains('open')){
-      if(event.key==='Escape'){event.preventDefault();if(navigationHighlightedVerse)clearNavigationHighlight();else closeReferenceDrawer();}
-      if(!isStudySplit()||$('referenceDrawer').contains(event.target))return;
+      const panel=$('referenceDrawer');
+      if(event.key==='Escape'){event.preventDefault();closeReferenceDrawer();return;}
+      const tabs=[...$('referenceStudyTabs').querySelectorAll('[role="tab"]:not([hidden])')];
+      if(tabs.includes(event.target)&&['ArrowLeft','ArrowRight','Home','End'].includes(event.key)){
+        event.preventDefault();
+        const step=event.key==='ArrowLeft'?-1:1;
+        const i=event.key==='Home'?0:event.key==='End'?tabs.length-1:(tabs.indexOf(event.target)+step+tabs.length)%tabs.length;
+        tabs.forEach((t,k)=>t.tabIndex=k===i?0:-1);
+        tabs[i]?.focus({preventScroll:true});tabs[i]?.click();return;
+      }
+      if(!isStudySplit()){
+        if(event.key==='Tab'){
+          const focusable=[...panel.querySelectorAll('button,a[href],input,select,textarea,summary,[tabindex]')].filter(el=>el.tabIndex>=0&&!el.disabled&&el.getClientRects().length);
+          const i=focusable.indexOf(document.activeElement);
+          if(i<0||(!event.shiftKey&&i===focusable.length-1)||(event.shiftKey&&i===0)){
+            event.preventDefault();
+            (event.shiftKey?focusable.at(-1):focusable[0])?.focus({preventScroll:true});
+          }
+        }
+        return;
+      }
+      if(panel.contains(event.target))return;
     }
     if(event.target.closest?.('input,textarea,select,[contenteditable],button,a'))return;
     if(!$('readerView').classList.contains('active'))return;
@@ -1852,14 +1945,21 @@ function init(){
     if(event.key==='ArrowRight'||event.key==='PageDown'){event.preventDefault();nextPage();}
     else if(event.key==='ArrowLeft'||event.key==='PageUp'){event.preventDefault();prevPage();}
   });
+  let reflowFrame=0;
   const reflowPreservingLocation=()=>{
-    if(!$('readerView').classList.contains('active'))return;
-    const oldPage=page;
-    pageOriginOffset=0;
-    const anchor=readerAnchorFocus;
-    layoutPages(()=>{
-      if(anchor && readerFlow()?.contains(document.getElementById(anchor)))goToAnchor(anchor,undefined,false);
-      else turnTo(oldPage,false);
+    if(!$('readerView').classList.contains('active')||reflowFrame)return;
+    const oldPage=page, flow=readerFlow();
+    const anchor=readerAnchorFocus||readerStableAnchor;
+    const request=navigationAnchorRequest;
+    reflowFrame=requestAnimationFrame(()=>{
+      reflowFrame=0;
+      if(!flow||readerFlow()!==flow||!$('readerView').classList.contains('active'))return;
+      layoutPages(()=>{
+        if(readerFlow()!==flow||request!==navigationAnchorRequest||!$('readerView').classList.contains('active'))return;
+        const target=anchor&&document.getElementById(anchor);
+        if(target&&flow.contains(target))turnTo(findPageContainingOffset(elementTopWithinFlow(target,flow)),false,true);
+        else turnTo(oldPage,false,true);
+      });
     });
   };
   window.addEventListener('resize',reflowPreservingLocation,{passive:true});

@@ -1,115 +1,151 @@
-/* Bíblia ARA RC66-02: cache progressivo e download integral opcional. */
-const CACHE_NAME='biblia-ara-v19-perf-local-01';
-const CORE=['./index.html','./css/leitor.css','./js/bootstrap.js','./js/leitor.js','./js/estudo.js','./manifest.webmanifest','./icon-180.png','./icon-192.png','./icon-512.png','./offline-manifest.json','./dados/catalogo.json','./dados/notas/indice_geral.json','./dados/biblia/livro_01_Gn.json','./dados/notas/fe-reformada/Gn.json','./dados/referencias/fe-reformada/marcadores_Gn.json'];
-const scopeURL=path=>new URL(path,self.registration.scope).href;
-const REVISION='rc66-02-tipo-v4-ui-fixa-perf-local-01';
-const VERSIONED=new Set(['./css/leitor.css','./js/bootstrap.js','./js/leitor.js'].map(scopeURL));
-const COMPLETE=scopeURL('./__offline_complete__');
+/* Bíblia de Estudo ARA: cache por escopo, íntegro e migrável. */
+const REVISION='rc66-func-01';
+const SCOPE=self.registration.scope;
+const scopeURL=path=>new URL(path,SCOPE).href;
+const PREFIX='befr:'+SCOPE+':';
+const CACHE_NAME=PREFIX+REVISION;
+const LEGACY=new Set(['biblia-ara-v19-perf-local-01','biblia-ara-v19-rc66-03-l42-avisos']);
+const CORE=['index.html','css/leitor.css','js/bootstrap.js','js/leitor.js','js/estudo.js','manifest.webmanifest','icon-180.png','icon-192.png','icon-512.png','service-worker.js','dados/catalogo.json'];
+const OPTIONAL=['dados/notas/indice_geral.json','dados/biblia/livro_01_Gn.json','dados/notas/fe-reformada/Gn.json','dados/referencias/fe-reformada/marcadores_Gn.json'];
+const VERSIONED=new Set(CORE.filter(p=>/^(js|css)\//.test(p)).map(scopeURL));
+const MANIFEST=scopeURL('offline-manifest.json'), COMPLETE=scopeURL('__offline_complete__');
 let activeDownload=null;
-self.addEventListener('install',event=>event.waitUntil((async()=>{
-  const cache=await caches.open(CACHE_NAME);
-  await cache.addAll(CORE.map(url=>new Request(scopeURL(url),{cache:'reload'})));
-  // Preserve o conteúdo visitado e/ou baixado das versões anteriores.
-  for(const name of (await caches.keys()).filter(k=>k.startsWith('biblia-ara-')&&k!==CACHE_NAME).reverse()){
-    const old=await caches.open(name);
-    for(const req of await old.keys()){
-      if(!req.url.startsWith(self.registration.scope)||req.url===COMPLETE)continue;
-       if(new URL(req.url).pathname.endsWith('.json'))continue;
-      const oldURL=new URL(req.url);oldURL.search='';
-      if(VERSIONED.has(oldURL.href)&&req.url!==oldURL.href)continue;
-      if(!await cache.match(req)){const res=await old.match(req);if(res)await cache.put(req,res);}
+async function getManifest(cache,response){
+  const res=response||await cache.match(MANIFEST);
+  if(!res?.ok)throw Error('Inventário offline indisponível. Recarregue com internet.');
+  const m=await res.json();
+  if(m.version!==REVISION||!Array.isArray(m.files)||!m.files.length)throw Error('Inventário incompatível com esta versão.');
+  const byURL=new Map();
+  for(const f of m.files){
+    const url=scopeURL(f.path);
+    if(!url.startsWith(SCOPE)||new URL(url).search||new URL(url).hash||!Number.isSafeInteger(f.bytes)||f.bytes<0||!/^[a-f0-9]{64}$/.test(f.sha256)||byURL.has(url))throw Error('Entrada inválida no inventário.');
+    byURL.set(url,f);
+  }
+  return {...m,byURL};
+}
+async function verified(response,file){
+  if(!response?.ok||!file)return false;
+  const data=await response.clone().arrayBuffer();
+  if(data.byteLength!==file.bytes)return false;
+  const hash=Array.from(new Uint8Array(await crypto.subtle.digest('SHA-256',data)),v=>v.toString(16).padStart(2,'0')).join('');
+  return hash===file.sha256;
+}
+async function previousCaches(){
+  const keys=(await caches.keys()).reverse().filter(k=>k!==CACHE_NAME&&(k.startsWith(PREFIX)||LEGACY.has(k)));
+  return Promise.all(keys.map(async k=>({k,cache:await caches.open(k)})));
+}
+async function fill(cache,m,file,previous,network,signal){
+  const url=scopeURL(file.path);
+  if(await verified(await cache.match(url),file))return true;
+  for(const old of previous){
+    const response=await old.cache.match(url);
+    if(await verified(response,file)){
+      await cache.put(url,response);
+      return true;
     }
   }
+  if(!network||signal?.aborted)return false;
+  const res=await fetch(new Request(url,{cache:'reload',signal}));
+  if(!res.ok)throw Error('HTTP '+res.status);
+  if(!await verified(res,file))throw Error('Arquivo diferente do inventário: '+file.path);
+  await cache.put(url,res);
+  return true;
+}
+async function removePrevious(previous){
+  for(const old of previous){
+    const keys=await old.cache.keys();
+    if(keys.length&&keys.every(r=>r.url.startsWith(SCOPE)))await caches.delete(old.k);
+  }
+}
+async function transfer(cache,m,previous,{network=false,signal,send=()=>{},cleanup=false}={}){
+  let next=0,finished=0,failed=0,bytes=0,verifiedCount=0;
+  const task=async()=>{
+    while(next<m.files.length&&!signal?.aborted){
+      const file=m.files[next++];
+      try{
+        if(await fill(cache,m,file,previous,network,signal)){bytes+=file.bytes;verifiedCount++;}
+        else if(network&&!signal?.aborted)failed++;
+      }catch(e){
+        if(!signal?.aborted){failed++;console.warn('Offline:',file.path,e);}
+      }
+      finished++;send({type:'progress',finished,total:m.files.length,bytes,failed});
+    }
+  };
+  await Promise.all(Array.from({length:4},task));
+  if(verifiedCount===m.files.length&&!signal?.aborted){
+    await cache.put(COMPLETE,new Response(m.version));
+    if(cleanup)try{await removePrevious(previous);}catch(e){console.warn('Cache antigo preservado:',e);}
+  }
+  return {failed,cancelled:Boolean(signal?.aborted)};
+}
+self.addEventListener('install',event=>event.waitUntil((async()=>{
+  const cache=await caches.open(CACHE_NAME);
+  const response=await fetch(MANIFEST,{cache:'reload'});
+  const m=await getManifest(cache,response.clone());
+  const previous=await previousCaches();
+  await cache.put(MANIFEST,response);
+  // Sem a interface completa a versão antiga continua ativa; não retire o cache dela.
+  for(const path of CORE){
+    const file=m.byURL.get(scopeURL(path));if(!file)throw Error('Arquivo obrigatório fora do inventário: '+path);
+    await fill(cache,m,file,previous,true);
+  }
+  // Migra somente bytes que o inventário novo confirma. Não baixa todo o pacote sem pedido.
+  if(previous.length)await transfer(cache,m,previous);
+  await Promise.allSettled(OPTIONAL.map(path=>{const file=m.byURL.get(scopeURL(path));return file&&fill(cache,m,file,previous,true);}));
   await self.skipWaiting();
 })()));
 self.addEventListener('activate',event=>event.waitUntil((async()=>{
-  await Promise.all((await caches.keys()).filter(k=>k.startsWith('biblia-ara-')&&k!==CACHE_NAME).map(k=>caches.delete(k)));
   await self.clients.claim();
+  try{const cache=await caches.open(CACHE_NAME);if(await cache.match(COMPLETE))await removePrevious(await previousCaches());}
+  catch(e){console.warn('Cache antigo preservado:',e);}
 })()));
 self.addEventListener('fetch',event=>{
-  const req=event.request;if(req.method!=='GET'||!req.url.startsWith(self.registration.scope))return;
+  const req=event.request;
+  if(req.method!=='GET'||!req.url.startsWith(SCOPE)||req.headers.has('range'))return;
   const url=new URL(req.url);
+  const canonical=new URL(req.url);canonical.search='';canonical.hash='';
+  const shell=req.mode==='navigate'&&(url.pathname===new URL(SCOPE).pathname||url.pathname===new URL(scopeURL('index.html')).pathname);
+  if(url.search&&!(VERSIONED.has(canonical.href)&&url.searchParams.get('v')===REVISION)&&!shell)return;
   event.respondWith((async()=>{
     const cache=await caches.open(CACHE_NAME);
-    // Evita servir um index.html antigo salvo sob a URL raiz na versão anterior.
-    if(req.mode==='navigate'&&(url.pathname===new URL(self.registration.scope).pathname||url.pathname===new URL(scopeURL('./index.html')).pathname)){
-      try{const fresh=await fetch(req,{cache:'no-cache'});if(fresh.ok){await cache.put(scopeURL('./index.html'),fresh.clone()).catch(()=>{});return fresh;}}catch(e){}
-      const shell=await cache.match(scopeURL('./index.html'));if(shell)return shell;
+    if(shell){const saved=await cache.match(scopeURL('index.html'));if(saved)return saved;return fetch(req);}
+    const key=canonical.href;
+    const saved=await cache.match(key);if(saved)return saved;
+    const res=await fetch(req);
+    if(res.ok){
+      try{const m=await getManifest(cache);if(await verified(res,m.byURL.get(key)))await cache.put(key,res.clone());}
+      catch(e){console.warn('Não foi possível guardar',url.pathname,e);}
     }
-    if(url.searchParams.get('v')===REVISION){
-      const canonical=new URL(url.href);canonical.search='';
-      if(VERSIONED.has(canonical.href)){
-        const cached=await cache.match(canonical.href);if(cached)return cached;
-        const fresh=await fetch(req);if(fresh.ok)await cache.put(canonical.href,fresh.clone()).catch(()=>{});return fresh;
-      }
-    }
-    // PERF-01: cache-first; alterar a versão ao atualizar os dados.
-    if(url.pathname.endsWith('.json')){
-      const saved=await cache.match(req);if(saved)return saved;
-      const response=await fetch(req);
-      if(response.ok)await cache.put(req,response.clone()).catch(()=>{});
-      return response;
-    }
-    const cached=await cache.match(req);if(cached)return cached;
-    try{const res=await fetch(req);if(res.ok)await cache.put(req,res.clone()).catch(()=>{});return res;}
-    catch(e){if(req.mode==='navigate')return await cache.match(scopeURL('./index.html'))||Response.error();throw e;}
+    return res;
   })());
 });
-async function inventory(cache){
-  const r=await cache.match(scopeURL('./offline-manifest.json'));
-  if(!r)throw new Error('Inventário offline indisponível. Recarregue com internet.');
-  const m=await r.json();if(!Array.isArray(m.files)||!m.files.length)throw new Error('Inventário inválido.');return m;
-}
 async function status(cache,m){
   const keys=new Set((await cache.keys()).map(r=>r.url));
   const files=m.files.filter(f=>keys.has(scopeURL(f.path)));
   const marker=await cache.match(COMPLETE);
-  const version=marker?await marker.text():'';
-  return {type:'done',cached:files.length,total:m.files.length,bytes:files.reduce((a,f)=>a+f.bytes,0),complete:files.length===m.files.length&&version===m.version};
+  return {type:'done',cached:files.length,revision:m.version,total:m.files.length,bytes:files.reduce((a,f)=>a+f.bytes,0),
+    complete:files.length===m.files.length&&Boolean(marker)&&await marker.text()===m.version};
 }
 self.addEventListener('message',event=>{
   const type=event.data?.type,port=event.ports[0];
-  if(type==='BIBLE_OFFLINE_CANCEL'){activeDownload?.abort();return;}
-  if(!port||!['BIBLE_OFFLINE_STATUS','BIBLE_OFFLINE_DOWNLOAD'].includes(type))return;
-  const send=m=>{try{port.postMessage(m);}catch(e){}};
+  if(type==='BEFR_WORKER_VERSION'&&port){port.postMessage(REVISION);return;}
+  if(type==='BEFR_OFFLINE_CANCEL'){activeDownload?.abort();return;}
+  if(!port||!['BIBLE_OFFLINE_STATUS','BEFR_OFFLINE_DOWNLOAD'].includes(type))return;
+  const send=m=>{try{port.postMessage(m);}catch{}};
   event.waitUntil((async()=>{
+    let controller;
     try{
-      const cache=await caches.open(CACHE_NAME),m=await inventory(cache);
-      if(type==='BIBLE_OFFLINE_STATUS'){send(await status(cache,m));return;}
-      if(activeDownload){send({type:'error',message:'Já existe um download em andamento.'});return;}
-      const controller=new AbortController();activeDownload=controller;
-      try{
-        await cache.delete(COMPLETE);
-        // Reaproveita conteúdo idêntico já baixado; busca os ausentes ou divergentes.
-        // Falhas preservam arquivos já guardados.
-        let index=0,finished=0,bytes=0,failed=0;
-        const queue=async()=>{
-          while(index<m.files.length&&!controller.signal.aborted){
-            const file=m.files[index++];
-            try{
-              const verify=async res=>{
-                if(!res?.ok)return false;
-                const data=await res.clone().arrayBuffer();
-                if(data.byteLength!==file.bytes)return false;
-                const hash=Array.from(new Uint8Array(await crypto.subtle.digest('SHA-256',data)),x=>x.toString(16).padStart(2,'0')).join('');
-                return hash===file.sha256;
-              };
-              const previous=await cache.match(scopeURL(file.path));
-              if(!await verify(previous)){
-                const req=new Request(scopeURL(file.path),{cache:'reload',signal:controller.signal});
-                const res=await fetch(req);if(!res.ok)throw new Error('HTTP '+res.status);
-                if(!await verify(res))throw new Error('Arquivo diferente do inventário: '+file.path);
-                await cache.put(scopeURL(file.path),res);
-              }
-              bytes+=file.bytes;
-            }catch(e){failed++;console.warn('Offline:',file.path,e);}
-            finished++;send({type:'progress',finished,total:m.files.length,bytes,failed});
-          }
-        };
-        await Promise.all(Array.from({length:3},queue));
-        if(!failed&&!controller.signal.aborted&&finished===m.files.length)await cache.put(COMPLETE,new Response(m.version));
-        send({...await status(cache,m),cancelled:controller.signal.aborted,failed});
-      }finally{activeDownload=null;}
+      if(type==='BEFR_OFFLINE_DOWNLOAD'){
+        if(activeDownload){send({type:'error',message:'Já existe um download em andamento.'});return;}
+        activeDownload=controller=new AbortController();
+      }
+      const cache=await caches.open(CACHE_NAME),m=await getManifest(cache);
+      if(!controller){send(await status(cache,m));return;}
+      const before=await status(cache,m);
+      if(before.complete){send({...before,cancelled:false,failed:0});return;}
+      const work=await transfer(cache,m,await previousCaches(),{network:true,signal:controller.signal,send,cleanup:true});
+      send({...await status(cache,m),...work});
     }catch(e){send({type:'error',message:e.message||'Falha no download offline.'});}
+    finally{if(controller===activeDownload)activeDownload=null;}
   })());
 });
