@@ -457,13 +457,3 @@ body[data-theme="dark"] .reader-flow .verse-navigation-target:not(.versiculo),bo
 #referenceDrawer .study-note-text button,#referenceDrawer .reference-notes button{font-size:.75rem;line-height:normal;}
 #referenceDrawer .fr-article summary{font-size:1rem;line-height:1.4;}
 #referenceDrawer .study-note-card-top,#referenceDrawer .study-note-actions:not(.related-notes){font-size:1rem;line-height:normal;}
-
-/* RC66-03 L07: sobrescricoes da fonte de estudo, sem numeracao de versiculo. */
-.psalm-superscription{font-size:var(--reader-font);line-height:var(--line);font-style:italic;margin:.45em 0 .65em;color:var(--text);overflow-wrap:anywhere;}
-.psalm-superscription::before{content:"Sobrescri\00e7\00e3o \00b7  F\00e9  Reformada";display:block;font-family:var(--app-font-family);font-size:.66em;line-height:1.3;font-style:normal;color:var(--muted);margin-bottom:.2em;}
-
-/* RC66-03 L09: indicação marginal literal, sem criar links conjecturais. */
-.reference-source-details{margin-top:12px;padding:12px;border:1px solid var(--border);border-radius:10px;background:var(--paper);color:var(--text);font-family:inherit;font-size:var(--reader-font);line-height:var(--line);overflow-wrap:anywhere}
-.reference-source-details>summary{cursor:pointer;font-weight:600;font-size:.8125rem;line-height:1.35;color:var(--accent)}
-.reference-source-row{padding:8px 0;border-bottom:1px solid var(--border)}.reference-source-row:last-child{border-bottom:0;padding-bottom:0}
-.reference-source-unresolved{color:var(--muted);font-size:inherit;line-height:inherit}

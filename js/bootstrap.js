@@ -10,7 +10,7 @@
     if(!notesResponse.ok)throw new Error('Índice de notas indisponível');
     window.__BIBLIA_NOTES_INDEX=await notesResponse.json();
     const script=document.createElement('script');
-    script.src='./js/leitor.js?v=rc66-03-l42-avisos';
+    script.src='./js/leitor.js?v=rc66-02-tipo-v4-ui-fixa-perf-local-01';
     script.onerror=()=>mostrarFalha('Não foi possível carregar o leitor.');
     document.body.appendChild(script);
   }catch(error){console.error(error);mostrarFalha('Não foi possível carregar os dados. Verifique sua conexão ou o cache offline.');}

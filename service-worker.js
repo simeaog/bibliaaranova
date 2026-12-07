@@ -1,10 +1,9 @@
-/* Bíblia ARA RC66-03 L42: cache progressivo e download integral opcional. */
-const CACHE_NAME='biblia-ara-v19-rc66-03-l42-avisos';
+/* Bíblia ARA RC66-02: cache progressivo e download integral opcional. */
+const CACHE_NAME='biblia-ara-v19-perf-local-01';
 const CORE=['./index.html','./css/leitor.css','./js/bootstrap.js','./js/leitor.js','./js/estudo.js','./manifest.webmanifest','./icon-180.png','./icon-192.png','./icon-512.png','./offline-manifest.json','./dados/catalogo.json','./dados/notas/indice_geral.json','./dados/biblia/livro_01_Gn.json','./dados/notas/fe-reformada/Gn.json','./dados/referencias/fe-reformada/marcadores_Gn.json'];
 const scopeURL=path=>new URL(path,self.registration.scope).href;
-const REVISION='rc66-03-l42-avisos';
+const REVISION='rc66-02-tipo-v4-ui-fixa-perf-local-01';
 const VERSIONED=new Set(['./css/leitor.css','./js/bootstrap.js','./js/leitor.js'].map(scopeURL));
-const UPDATED_DATA=new Set(["./dados/biblia/livro_19_Sl.json", "./dados/catalogo.json", "./dados/notas/fe-reformada/1Co.json", "./dados/notas/fe-reformada/1Cr.json", "./dados/notas/fe-reformada/1Pe.json", "./dados/notas/fe-reformada/1Sm.json", "./dados/notas/fe-reformada/2Jo.json", "./dados/notas/fe-reformada/2Pe.json", "./dados/notas/fe-reformada/2Tm.json", "./dados/notas/fe-reformada/2Ts.json", "./dados/notas/fe-reformada/Ag.json", "./dados/notas/fe-reformada/Am.json", "./dados/notas/fe-reformada/Ap.json", "./dados/notas/fe-reformada/At.json", "./dados/notas/fe-reformada/Cl.json", "./dados/notas/fe-reformada/Dn.json", "./dados/notas/fe-reformada/Dt.json", "./dados/notas/fe-reformada/Ef.json", "./dados/notas/fe-reformada/Fm.json", "./dados/notas/fe-reformada/Fp.json", "./dados/notas/fe-reformada/Is.json", "./dados/notas/fe-reformada/Jo.json", "./dados/notas/fe-reformada/Jr.json", "./dados/notas/fe-reformada/Jz.json", "./dados/notas/fe-reformada/Jó.json", "./dados/notas/fe-reformada/Lc.json", "./dados/notas/fe-reformada/Lm.json", "./dados/notas/fe-reformada/Lv.json", "./dados/notas/fe-reformada/Ml.json", "./dados/notas/fe-reformada/Ne.json", "./dados/notas/fe-reformada/Pv.json", "./dados/notas/fe-reformada/Sf.json", "./dados/notas/fe-reformada/Sl.json", "./dados/notas/fe-reformada/Tt.json", "./dados/referencias/fe-reformada/1Cr.json", "./dados/referencias/fe-reformada/1Rs.json", "./dados/referencias/fe-reformada/2Cr.json", "./dados/referencias/fe-reformada/2Rs.json", "./dados/referencias/fe-reformada/2Sm.json", "./dados/referencias/fe-reformada/Dt.json", "./dados/referencias/fe-reformada/Ex.json", "./dados/referencias/fe-reformada/Gn.json", "./dados/referencias/fe-reformada/Jo.json", "./dados/referencias/fe-reformada/Lc.json", "./dados/referencias/fe-reformada/Lv.json", "./dados/referencias/fe-reformada/Mc.json", "./dados/referencias/fe-reformada/Mt.json", "./dados/referencias/fe-reformada/Nm.json", "./dados/referencias/fe-reformada/Rt.json", "./dados/referencias/fe-reformada/Sl.json", "./dados/referencias/fe-reformada/marcadores_2Rs.json", "./dados/referencias/fe-reformada/marcadores_Lc.json", "./dados/referencias/referencias_01_Gn.json", "./dados/referencias/referencias_02_Ex.json", "./dados/referencias/referencias_03_Lv.json", "./dados/referencias/referencias_04_Nm.json", "./dados/referencias/referencias_05_Dt.json", "./dados/referencias/referencias_08_Rt.json", "./dados/referencias/referencias_10_2Sm.json", "./dados/referencias/referencias_11_1Rs.json", "./dados/referencias/referencias_12_2Rs.json", "./dados/referencias/referencias_13_1Cr.json", "./dados/referencias/referencias_14_2Cr.json", "./dados/referencias/referencias_19_Sl.json", "./dados/referencias/referencias_40_Mt.json", "./dados/referencias/referencias_41_Mc.json", "./dados/referencias/referencias_42_Lc.json", "./dados/referencias/referencias_43_Jo.json", "./dados/referencias/referencias_57_Fm.json", "./dados/referencias/referencias_59_Tg.json", "./dados/referencias/referencias_63_2Jo.json", "./dados/referencias/referencias_64_3Jo.json"].map(scopeURL));
 const COMPLETE=scopeURL('./__offline_complete__');
 let activeDownload=null;
 self.addEventListener('install',event=>event.waitUntil((async()=>{
@@ -15,16 +14,9 @@ self.addEventListener('install',event=>event.waitUntil((async()=>{
     const old=await caches.open(name);
     for(const req of await old.keys()){
       if(!req.url.startsWith(self.registration.scope)||req.url===COMPLETE)continue;
+       if(new URL(req.url).pathname.endsWith('.json'))continue;
       const oldURL=new URL(req.url);oldURL.search='';
       if(VERSIONED.has(oldURL.href)&&req.url!==oldURL.href)continue;
-      if(UPDATED_DATA.has(oldURL.href)){
-        if(!await cache.match(oldURL.href)){
-          const fresh=await fetch(new Request(oldURL.href,{cache:'reload'}));
-          if(!fresh.ok)throw new Error('Atualização de dados indisponível: '+oldURL.href);
-          await cache.put(oldURL.href,fresh);
-        }
-        continue;
-      }
       if(!await cache.match(req)){const res=await old.match(req);if(res)await cache.put(req,res);}
     }
   }
@@ -51,10 +43,12 @@ self.addEventListener('fetch',event=>{
         const fresh=await fetch(req);if(fresh.ok)await cache.put(canonical.href,fresh.clone()).catch(()=>{});return fresh;
       }
     }
-    // Dados JSON mantêm a política network-first, inclusive após download integral.
+    // PERF-01: cache-first; alterar a versão ao atualizar os dados.
     if(url.pathname.endsWith('.json')){
-      try{const response=await fetch(req);if(response.ok)await cache.put(req,response.clone()).catch(()=>{});return response;}
-      catch(e){const saved=await cache.match(req);if(saved)return saved;throw e;}
+      const saved=await cache.match(req);if(saved)return saved;
+      const response=await fetch(req);
+      if(response.ok)await cache.put(req,response.clone()).catch(()=>{});
+      return response;
     }
     const cached=await cache.match(req);if(cached)return cached;
     try{const res=await fetch(req);if(res.ok)await cache.put(req,res.clone()).catch(()=>{});return res;}

@@ -171,20 +171,13 @@ let studyDrawerHistory = [];
 function studyNoteIds(book, chapter, verse) {
   return STUDY_NOTES_INDEX.livros?.[book]?.[String(chapter)]?.[String(verse)] || [];
 }
-// RC66-03: remissão a intervalo no mesmo capítulo, sem perder o rótulo original.
-function studyRangeNoteIds(book,chapter,verse,endVerse=verse){
-  if(!Number.isInteger(verse)||!Number.isInteger(endVerse)||verse<1||endVerse<verse||endVerse-verse>200)return [];
-  const ids=new Set();
-  for(let v=verse;v<=endVerse;v++)for(const id of studyNoteIds(book,chapter,v))ids.add(id);
-  return [...ids];
-}
 function studyLoadBook(book){
   const cached=STUDY_NOTES_CACHE.get(book);
   if(cached)return cached;
   ensureStudyBook(book).then(()=>{
     const p=studyVisiblePassage;
     if(p?.book===book && $('referenceStudyNotes'))
-      $('referenceStudyNotes').innerHTML=studyBuildNoteCards(p.book,p.chapter,p.verse,p.endVerse);
+      $('referenceStudyNotes').innerHTML=studyBuildNoteCards(p.book,p.chapter,p.verse);
   }).catch(e=>{console.error('Falha ao carregar notas',e);toast('Notas indisponíveis no momento.');});
   return null;
 }
@@ -304,9 +297,8 @@ function studyLinkedText(text,opts={}){
     const before=raw.slice(Math.max(0,t.start-65),t.start),after=raw.slice(t.end,t.end+20);
     const notesContext=/\bnotas?\s+(?:em|sobre|de|a|no|na)\s*$/i.test(before)||/^\s*[,;]?\s*notas?\b/i.test(after);
     const full=safeText(studyReferenceLabel(t));
-    if(!opts.bibleOnly&&t.verse&&notesContext&&studyRangeNoteIds(t.book,t.chapter,t.verse,t.endChapter===t.chapter?(t.endVerse||t.verse):t.verse).length){
-      const lastVerse=t.endChapter===t.chapter?(t.endVerse||t.verse):t.verse;
-      output+=`<a href="#" class="study-note-internal-link" data-study-note-target="${safeText(t.book+'|'+t.chapter+'|'+t.verse+(lastVerse!==t.verse?'|'+lastVerse:''))}" title="Abrir nota de estudo de ${full}">${label}</a>`;
+    if(!opts.bibleOnly&&t.verse&&notesContext&&studyNoteIds(t.book,t.chapter,t.verse).length){
+      output+=`<a href="#" class="study-note-internal-link" data-study-note-target="${safeText(t.book+'|'+t.chapter+'|'+t.verse)}" title="Abrir nota de estudo de ${full}">${label}</a>`;
     }else{
       output+=`<a href="${safeText(t.href)}" class="${opts.bibleOnly?'ref-biblica':'study-note-bible-link'}" title="Abrir ${full} na Bíblia">${label}</a>`;
     }
@@ -471,8 +463,8 @@ async function editorialCopyText(value){
 function editorialReferenceCopy(path,anchor,source,marker,body,target){
   return [source,body,'— Referências correlatas · Bíblia de Estudo ARA',marker?'Marcador: '+marker:'Marcadores: todos','Arquivo: '+path,'Chave: '+anchor,target?'Destino: '+target:''].filter(Boolean).join('\n\n');
 }
-function studyBuildNoteCards(book, chapter, verse, endVerse=verse) {
-  const ids = studyRangeNoteIds(book, chapter, verse, endVerse);
+function studyBuildNoteCards(book, chapter, verse) {
+  const ids = studyNoteIds(book, chapter, verse);
   const cached = studyLoadBook(book);
   if (!ids.length) return '<div class="reference-empty">Não há notas vinculadas a este versículo.</div>';
   if (!cached) return '<div class="reference-empty">Carregando notas…</div>';
@@ -507,8 +499,8 @@ function studyBuildNoteCards(book, chapter, verse, endVerse=verse) {
     }
     // Remissões editoriais para notas existentes e confirmadas no índice.
     const linksDeNotas = (entry.links_notas||[]).filter(r =>
-      studyRangeNoteIds(r.livro,r.capitulo,r.versiculo,r.versiculo_final??r.versiculo).length > 0).map(r =>
-      `<a href="#" class="study-note-internal-link" data-study-note-target="${safeText(r.livro+'|'+r.capitulo+'|'+r.versiculo+(r.versiculo_final?'|'+r.versiculo_final:''))}">${safeText((STUDY_BOOK_NAMES.get(r.livro)||r.livro)+' '+r.capitulo+':'+r.versiculo+(r.versiculo_final?'–'+r.versiculo_final:''))}</a>`);
+      studyNoteIds(r.livro,r.capitulo,r.versiculo).length > 0).map(r =>
+      `<a href="#" class="study-note-internal-link" data-study-note-target="${safeText(r.livro+'|'+r.capitulo+'|'+r.versiculo)}">${safeText((STUDY_BOOK_NAMES.get(r.livro)||r.livro)+' '+r.capitulo+':'+r.versiculo)}</a>`);
     const linksDeNotasHTML=linksDeNotas.length
       ? `<div class="study-note-actions related-notes"><strong>Notas relacionadas:</strong> <span class="related-note-links">${linksDeNotas.join(' · ')}</span></div>` : '';
     const linksPendentes=remissoesPendentes.length
@@ -539,23 +531,20 @@ function studyBuildNoteCards(book, chapter, verse, endVerse=verse) {
       <div class="editorial-copy-row">${editorialCopyButton(editorialNoteCopy(book,artigo,rotuloFonte,'Artigo teológico',`${book} ${chapter}:${verse}`),'Copiar artigo teológico')}</div>
       ${(artigo.paragrafos||[]).map(p=>`<p class="study-note-text">${studyLinkedText(typeof p==='string'?p:[p.titulo,p.texto].filter(Boolean).join(' '),{suppressAmbiguousJo:rotuloFonte==='Fé Reformada'})}</p>`).join('')}
       </details>`).join('');
-    // Em consulta a intervalo, o botão abre o primeiro versículo realmente coberto por esta nota.
-    let noteVerse=verse;
-    while(noteVerse<endVerse&&!studyNoteIds(book,chapter,noteVerse).includes(id))noteVerse++;
     return `<article class="study-note-card"><div class="study-note-card-top"><span class="study-note-number">${safeText(rotuloFonte)} · Nota ${index+1} de ${ids.length}</span><span class="study-note-reference">${safeText(heading)}</span>${editorialCopyButton(editorialNoteCopy(book,entry,rotuloFonte,'Nota de estudo',`${book} ${chapter}:${verse}`),'Copiar nota de estudo')}</div>
        <p class="study-note-text"><strong>${safeText(entry.titulo||'')}</strong> ${noteMarkup}</p>
        ${linksPendentes}${articleBlock}${externalArticleLinks}${documentaryLinks}${linksDeNotasHTML}
-       <div class="study-note-actions"><button type="button" data-reference-target="${safeText(studyReferenceHref(book,chapter,noteVerse))}">Abrir versículo</button></div></article>`;
+       <div class="study-note-actions"><button type="button" data-reference-target="${safeText(studyReferenceHref(book,chapter,verse))}">Abrir versículo</button></div></article>`;
   }).join('');
 }
-function studyDisplayPassage(book, chapter, verse, saveHistory, endVerse=verse) {
-  const ids = studyRangeNoteIds(book, chapter, verse, endVerse);
+function studyDisplayPassage(book, chapter, verse, saveHistory) {
+  const ids = studyNoteIds(book, chapter, verse);
   if (!ids.length) {toast('Não há comentário de estudo para esta passagem.');return false;}
   if (saveHistory && studyVisiblePassage) studyDrawerHistory.push(studyVisiblePassage);
-  studyVisiblePassage = {book, chapter, verse, endVerse};
-  const display = `${book} ${chapter}:${verse}${endVerse!==verse?"–"+endVerse:""}`;
+  studyVisiblePassage = {book, chapter, verse};
+  const display = `${book} ${chapter}:${verse}`;
   $('referenceStudyHeading').textContent = `Comentários para ${display}`;
-  $('referenceStudyNotes').innerHTML = studyBuildNoteCards(book, chapter, verse, endVerse);
+  $('referenceStudyNotes').innerHTML = studyBuildNoteCards(book, chapter, verse);
   $('referenceStudyBack').hidden = studyDrawerHistory.length === 0;
   $('referencePanelBody').scrollTop = 0;
   return true;
@@ -583,7 +572,7 @@ function openStudyNoteDrawer(book, chapter, verse) {
 }
 function studyReturnToPreviousNote() {
   const prev = studyDrawerHistory.pop();
-  if (prev) studyDisplayPassage(prev.book, prev.chapter, prev.verse, false, prev.endVerse??prev.verse);
+  if (prev) studyDisplayPassage(prev.book, prev.chapter, prev.verse, false);
 }
 function studyHandleReaderButton(event) {
   const button = event.target.closest('.study-note-trigger[data-study-ref]');
@@ -605,8 +594,8 @@ function studyHandleDrawerControl(event) {
   const note = event.target.closest('[data-study-note-target]');
   if (note) {
     event.preventDefault();
-    const [book,ch,verse,endVerse] = note.dataset.studyNoteTarget.split('|');
-    if (studyDisplayPassage(book, Number(ch), Number(verse), true, Number(endVerse??verse))) {
+    const [book,ch,verse] = note.dataset.studyNoteTarget.split('|');
+    if (studyDisplayPassage(book, Number(ch), Number(verse), true)) {
       $('referencePanelTitle').textContent = 'Notas de estudo';
       $('referenceCrossContent').hidden = true;
       $('referenceStudyContent').hidden = false;
@@ -696,16 +685,16 @@ function chapterHrefFromReference(href){
   const parsed=normalizeInternalHref(href);
   const idx=hrefMap.get(parsed.file);
   const resolved=resolveReferenceAnchor(idx,parsed.anchor);
-  const match=/^cap_(\d+)(?:_v_\d+|_titulo)?$/.exec(resolved);
+  const match=/^cap_(\d+)(?:_v_\d+)?$/.exec(resolved);
   return match?parsed.file+'#cap_'+match[1]:href;
 }
-async function openReferenceDrawer(href,marker,showAll=false){
+async function openReferenceDrawer(href,marker){
   const request=++drawerRequest;
   cancelGesturePageTransition();
   const parsed=normalizeInternalHref(href);
   const key=parsed.file+'#'+parsed.anchor;
   referenceFullHref=key;
-  const requestedLetter=showAll?'':(marker?.dataset?.inlineRefLetter || '');
+  const requestedLetter=marker?.dataset?.inlineRefLetter || '';
   let raw;
   try{raw=await getCrossReferenceRecord(parsed.file,parsed.anchor);}
   catch(error){console.error(error);toast('Falha ao carregar referências.');return;}
@@ -713,13 +702,12 @@ async function openReferenceDrawer(href,marker,showAll=false){
   if(!raw){toast('Não foi possível localizar esta referência.');return;}
   const box=document.createElement('div');box.innerHTML=raw;
   const heading=box.querySelector('h2');
-  const titleSource=marker?.closest('.psalm-superscription');
-  const sourceLabel=titleSource?'Sl '+titleSource.id.match(/^cap_(\d+)_titulo$/)[1]+', título':(heading?.textContent?.trim()||'Referências cruzadas');
+  const sourceLabel=heading?.textContent?.trim()||'Referências cruzadas';
   const verse=marker?.closest('.versiculo');
   const sourceIndex=hrefMap.get(parsed.file.replace(/^referencias_/,'livro_'))??current;
   const sourceMatch=/^ref_(\d+)_(\d+)$/.exec(parsed.anchor);
-  const sourceAnchor=titleSource?.id||verse?.id||(sourceMatch?`cap_${sourceMatch[1]}_v_${sourceMatch[2]}`:'');
-  const originText=titleSource?cleanVerseTextFromMarkup(titleSource.outerHTML):(verse?cleanVerseTextFromMarkup(verse.outerHTML):'');
+  const sourceAnchor=verse?.id||(sourceMatch?`cap_${sourceMatch[1]}_v_${sourceMatch[2]}`:'');
+  const originText=verse?cleanVerseTextFromMarkup(verse.outerHTML):'';
   referenceOriginState={section:sourceIndex,page:sourceIndex===current?page:0,anchor:sourceAnchor,label:sourceLabel};
   $('referencePanelTitle').textContent='Referências cruzadas';
   $('referenceOriginLabel').textContent=sourceLabel+' · Texto de origem';
@@ -735,21 +723,12 @@ async function openReferenceDrawer(href,marker,showAll=false){
   const selectedLetter=requestedLetter;
   const groups=requestedLetter ? allGroups.filter(group=>{
     const heading=group.querySelector('strong')?.textContent?.replace(/\s+/g,' ').trim()||'';
-    const m=/^Marcador ([a-z])(?: \([^)]*\))?:$/i.exec(heading);
-    if(!m||m[1].toLowerCase()!==requestedLetter.toLowerCase())return false;
-    // A mesma letra pode aparecer na sobrescrição e no versículo (Sl 134.1).
-    const peers=allGroups.filter(el=>{const h=el.querySelector('strong')?.textContent?.trim()||'';const match=/^Marcador ([a-z])(?: \([^)]*\))?:$/i.exec(h);return !!match&&match[1].toLowerCase()===requestedLetter.toLowerCase();});
-    const titleHeading=h=>/\((?:título do salmo|sobrescrição)\)/i.test(h);
-    if(peers.length>1 && peers.some(el=>titleHeading(el.querySelector('strong')?.textContent||'')) && (titleSource||verse))return titleHeading(heading)===!!titleSource;
-    return true;
+    return heading.toLocaleLowerCase('pt-BR') === ('Marcador '+requestedLetter+':').toLocaleLowerCase('pt-BR');
   }) : allGroups;
-  const targets=[];const seen=new Set();const sourceSeen=new Set();
+  const targets=[];const seen=new Set();
   groups.forEach(group=>group.querySelectorAll('a[href]').forEach(a=>{
     const href=a.getAttribute('href')||'';const label=(a.textContent||'').trim();
     const identity=href+'|'+label;
-    const baseIdentity=href+'|'+label.replace(/^[a-z]\s*·\s*/i,'').normalize('NFD').replace(/[\u0300-\u036f]/g,'').toLowerCase();
-    if(group.dataset.rc66Legacy==='true'&&sourceSeen.has(baseIdentity))return;
-    if(group.querySelector('strong')?.textContent?.startsWith('Marcador '))sourceSeen.add(baseIdentity);
     if(href&&label&&!seen.has(identity)){seen.add(identity);targets.push({href,label});}
   }));
   // Só extrair trechos depois que os livros de destino estiverem disponíveis.
@@ -778,20 +757,13 @@ async function openReferenceDrawer(href,marker,showAll=false){
     if(targetSection?.content){const scratch=document.createElement('div');scratch.innerHTML=targetSection.content;const node=[...scratch.querySelectorAll('.versiculo[id]')].find(n=>n.id===targetParsed.anchor);if(node)fullExcerpt=cleanVerseTextFromMarkup(node.outerHTML);}
     const copyValue=editorialReferenceCopy(refPath,parsed.anchor,sourceLabel,selectedLetter||markerLabels,[...originals,target.label,fullExcerpt].filter(Boolean).join('\n\n'),target.href);
 
-    return `<article class="reference-destination"><div class="reference-destination-label">${safeText(target.label)}${editorialCopyButton(copyValue,'Copiar referência')}</div>${excerpt?`<div class="reference-destination-quote">${safeText(excerpt)}</div>`:''}<div class="reference-destination-actions"><button type="button" data-reference-target="${safeText(target.href)}">${targetParsed.anchor.endsWith('_titulo')?'Ir ao título':'Ir ao versículo'}</button><button type="button" data-reference-target="${safeText(chapterHref)}">Abrir capítulo</button></div></article>`;
-  }).join(''):`<div class="reference-empty">${selectedLetter&&groups.length&&groups.some(g=>g.querySelector('.ref-original'))?safeText(groups.map(g=>g.textContent.trim()).join(' · '))+' · Sem destino navegável.':(selectedLetter?'Ainda não foram classificadas referências para esta letra. Toque em † Ver todas para consultar o versículo completo.':'Esta entrada não possui passagens bíblicas relacionadas.')}</div>`;
-
-  const sourceRows=groups.map(group=>({heading:group.querySelector('strong')?.textContent?.trim()||'',literal:group.querySelector('.ref-original')?.textContent?.trim()||'',unresolved:group.dataset.rc66Unresolved||''})).filter(row=>row.literal);
-  if(sourceRows.length){
-    const show=!!selectedLetter||sourceRows.some(row=>row.unresolved)||!targets.length;
-    $('referenceDestinations').insertAdjacentHTML('beforeend',`<details class="reference-source-details" ${show?'open':''}><summary>Indicações impressas da fonte</summary>${sourceRows.map(row=>`<div class="reference-source-row"><strong>${safeText(row.heading)}</strong> ${safeText(row.literal)}${row.unresolved?`<div class="reference-source-unresolved">Sem link: ${safeText(row.unresolved)}</div>`:''}</div>`).join('')}</details>`);
-  }
+    return `<article class="reference-destination"><div class="reference-destination-label">${safeText(target.label)}${editorialCopyButton(copyValue,'Copiar referência')}</div>${excerpt?`<div class="reference-destination-quote">${safeText(excerpt)}</div>`:''}<div class="reference-destination-actions"><button type="button" data-reference-target="${safeText(target.href)}">Ir ao versículo</button><button type="button" data-reference-target="${safeText(chapterHref)}">Abrir capítulo</button></div></article>`;
+  }).join(''):`<div class="reference-empty">${selectedLetter ? 'Ainda não foram classificadas referências para esta letra. Toque em † Ver todas para consultar o versículo completo.' : 'Esta entrada não possui passagens bíblicas relacionadas.'}</div>`;
 
   const noteItems=selectedLetter ? [] : Array.from(box.querySelectorAll('.ref-notas li')).map(li=>`<li>${li.innerHTML}</li>`);
   $('referenceNotes').innerHTML=noteItems.join('');
   $('referenceNotesBlock').hidden=!noteItems.length;
   studyPrepareFromCrossReference(verse,sourceIndex);
-  document.querySelector('.reference-return').textContent=titleSource?'← Voltar ao título de origem':'← Voltar ao versículo de origem';
   if(selectedLetter)$('referencePanelTitle').textContent='Referências · letra '+selectedLetter;
   $('referencePanelBody').scrollTop=0;
   openStudyPanel();
@@ -1012,17 +984,18 @@ function collectPageBreaks(flow,origin,height,total){
     if(!unique.length||item.top-unique[unique.length-1].top>2)unique.push(item);
     else if(unique[unique.length-1].kind==='heading'&&item.kind==='line')unique[unique.length-1]=item;
   }
+  const upperBound=value=>{
+    let lo=0,hi=unique.length;
+    while(lo<hi){const mid=(lo+hi)>>>1;if(unique[mid].top<=value)lo=mid+1;else hi=mid;}
+    return lo;
+  };
   const starts=[origin];
   let current=origin,guard=0;
   while(current+height<total-2&&guard++<20000){
     const target=current+height-3;
     // O candidato mais próximo do limite aproveita a área da página.
-    let selected=null;
-    for(const item of unique){
-      if(item.top<=current+4)continue;
-      if(item.top>target)break;
-      selected=item;
-    }
+    const begin=upperBound(current+4),end=upperBound(target);
+    const selected=end>begin?unique[end-1]:null;
     if(!selected){
       // Segurança para elementos não quebráveis (imagens/tabelas grandes).
       starts.push(Math.min(total-1,current+height));
@@ -1034,13 +1007,13 @@ function collectPageBreaks(flow,origin,height,total){
     // verificar se a perícope anterior ficaria órfã na página atual.
     const chosen=selected.top;
     let next=chosen;
-    const nextHeading=unique.find(item=>item.kind==='heading'&&item.top>current+4&&item.top<=chosen+2);
+    const nextHeading=unique.slice(begin,upperBound(chosen+2)).find(item=>item.kind==='heading');
     if(nextHeading){
-      const after=unique.filter(item=>item.top>nextHeading.top+3&&item.top<=target);
+      const after=unique.slice(upperBound(nextHeading.top+3),end);
       const firstText=after.find(item=>item.kind==='block'||item.kind==='line');
       if(!firstText||firstText.top-nextHeading.top>height*.35||(firstText.kind==='block'&&Math.abs(firstText.top-chosen)<3&&!after.some(item=>item.kind==='line'&&item.top>firstText.top+3))){
         // Se não cabe texto suficiente depois do subtítulo, movê-lo inteiro.
-        const previous=unique.filter(item=>item.top>current+4&&item.top<=nextHeading.top+1);
+        const previous=unique.slice(begin,upperBound(nextHeading.top+1));
         if(previous.length)next=nextHeading.top;
       }
     }
@@ -1103,11 +1076,7 @@ function layoutPages(onReady){
     pageOriginOffset=0;
     const readingStyle=getComputedStyle(el);
     pageHeight=Math.max(1,el.clientHeight-parseFloat(readingStyle.paddingTop||0)-parseFloat(readingStyle.paddingBottom||0));
-    const total=Math.max(flow.scrollHeight,flow.getBoundingClientRect().height);
-    pageStarts=collectPageBreaks(flow,0,pageHeight,total);
-    pageCount=Math.max(1,pageStarts.length);
-    page=clampReaderPage(page);
-    applyPagePosition(false);
+    // PERF-01: a medição pesada ocorre apenas no frame de confirmação.
 
     // Segunda medição após o navegador concluir layout, fontes e pintura.
     requestAnimationFrame(()=>{
@@ -1117,7 +1086,9 @@ function layoutPages(onReady){
       const usableHeight=el.clientHeight-parseFloat(readingStyleCheck.paddingTop||0)-parseFloat(readingStyleCheck.paddingBottom||0);
       if(Math.abs(usableHeight-pageHeight)>1){readerLayoutScheduled=false;layoutPages();return;}
       const finalTotal=Math.max(flow.scrollHeight,flow.getBoundingClientRect().height);
+      const perfStarted=performance.now();
       pageStarts=collectPageBreaks(flow,0,pageHeight,finalTotal);
+      console.debug('[PERF] paginação',Math.round(performance.now()-perfStarted)+' ms',pageStarts.length+' páginas');
       pageCount=Math.max(1,pageStarts.length);
       page=clampReaderPage(page);
       applyPagePosition(false);
@@ -1138,80 +1109,21 @@ function cancelGesturePageTransition(){
   if(flow){flow.style.transition='';flow.style.opacity='1';flow.classList.remove('gesture-entering');}
   gestureTransitionBusy=false;
 }
+/* PERF-01: a animação atua no único fluxo real; nunca duplica o livro. */
 function turnPageByGesture(next,direction){
-  clearNavigationHighlight();
-  const el=$('readerContent');
   const flow=readerFlow();
-  if(!el||!flow||gestureTransitionBusy)return;
+  if(!flow)return;
   const target=clampReaderPage(next);
   if(target===page)return;
-
-  // A cópia visual mantém a página anterior visível enquanto a nova entra
-  // lateralmente. IDs são removidos para não duplicar âncoras do documento.
-  const oldStart=pageStarts[page]??pageOriginOffset;
-  const clone=flow.cloneNode(true);
-  clone.removeAttribute('id');
-  clone.querySelectorAll('[id]').forEach(node=>node.removeAttribute('id'));
-  clone.querySelectorAll('a,button,input,select,textarea').forEach(node=>{
-    node.setAttribute('tabindex','-1');
-    node.setAttribute('aria-hidden','true');
-  });
-  clone.style.transition='none';
-  clone.style.opacity='1';
-  clone.style.transform=`translate3d(0,${-oldStart}px,0)`;
-
-  const overlay=document.createElement('div');
-  overlay.className='gesture-page-overlay';
-  overlay.setAttribute('aria-hidden','true');
-  overlay.appendChild(clone);
-  el.appendChild(overlay);
-
-  gestureTransitionBusy=true;
-  el.classList.add('gesture-animating');
-  const token=++gestureTransitionToken;
-  page=target;
-  readerAnchorFocus='';
-  const newStart=pageStarts[page]??0;
-  const total=Math.max(flow.scrollHeight,flow.getBoundingClientRect().height);
-  const visible=visibleHeightForPage(page,total);
-  const width=Math.max(1,el.clientWidth);
-  const incomingX=direction*width;
-  const outgoingX=-direction*width;
-
-  flow.style.transition='none';
-  flow.style.opacity='1';
-  flow.classList.add('gesture-entering');
-  flow.style.transform=`translate3d(${incomingX}px,${-newStart}px,0)`;
-  el.style.setProperty('--reader-visible-height',visible+'px');
-  void flow.offsetWidth;
-  updatePageLabel();
-
-  let finished=false;
-  const finish=()=>{
-    if(finished||token!==gestureTransitionToken)return;
-    finished=true;
-    if(gestureTransitionTimer){clearTimeout(gestureTransitionTimer);gestureTransitionTimer=null;}
-    overlay.remove();
-    el.classList.remove('gesture-animating');
-    flow.style.transition='';
-    flow.style.opacity='1';
-    flow.classList.remove('gesture-entering');
-    flow.style.transform=`translate3d(0,${-newStart}px,0)`;
-    gestureTransitionBusy=false;
-  };
-  flow.addEventListener('transitionend',event=>{
-    if(event.propertyName==='transform')finish();
-  },{once:true});
-  gestureTransitionTimer=setTimeout(finish,420);
-  requestAnimationFrame(()=>{
-    if(token!==gestureTransitionToken)return;
-    flow.style.transition='transform .26s cubic-bezier(.22,.61,.36,1)';
-    overlay.style.transition='transform .26s cubic-bezier(.22,.61,.36,1)';
-    flow.style.transform=`translate3d(0,${-newStart}px,0)`;
-    overlay.style.transform=`translate3d(${outgoingX}px,0,0)`;
-  });
+  const started=performance.now();
+  cancelGesturePageTransition();
+  turnTo(target,false);
+  if(flow.animate && !window.matchMedia('(prefers-reduced-motion: reduce)').matches){
+    flow.getAnimations?.().forEach(a=>a.cancel());
+    flow.animate([{opacity:.76},{opacity:1}],{duration:100,easing:'ease-out'});
+  }
+  console.debug('[PERF] gesto',Math.round(performance.now()-started)+' ms');
 }
-
 /* A dupla livro/introdução compartilha a mesma identificação no arquivo EPUB. */
 function getBookIntroPair(index=current){
   const href=SECTIONS[index]?.href||'';
@@ -1908,8 +1820,8 @@ function init(){
     if(event.target.closest('#referenceShowAll')){
       event.preventDefault();
       const verse=drawerSourceVerse||(referenceOriginState?.section===current?document.getElementById(referenceOriginState.anchor):null);
-      const dagger=verse?.querySelector('.ref-marker a[href^="referencias_"],.psalm-superscription a[data-inline-ref-letter],a[data-inline-ref-letter]');
-      if(referenceFullHref)openReferenceDrawer(referenceFullHref,dagger||null,true);
+      const dagger=verse?.querySelector('.ref-marker a[href^="referencias_"]');
+      if(referenceFullHref)openReferenceDrawer(referenceFullHref,dagger||null);
       return;
     }
     const target=event.target.closest('[data-reference-target]');

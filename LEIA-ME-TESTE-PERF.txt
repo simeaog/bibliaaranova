@@ -1,0 +1,9 @@
+Versão experimental local, sem publicação.
+Gesto sem cópia integral do DOM, paginação em uma medição e busca binária, cache-first JSON.
+Animação lateral substituída por transição leve de opacidade.
+Não há virtualização por capítulo nesta etapa.
+Use Live Server no VS Code (localhost). Para comparar, use portas/perfis diferentes.
+Abra DevTools > Console e habilite Verbose para logs [PERF].
+Teste Salmos 119, Gênesis 1, Apocalipse 22, notas, referências, favoritos, seleção, busca, tamanho da fonte, rotação e download offline.
+O cache depende de HTTPS ou localhost; HTTP por IP na rede não habilita service worker.
+A atualização experimental não migra JSON antigo. Use perfil/porta separados.
